@@ -38,6 +38,14 @@ not designed for a production environment. It will leak memory under most
 conditions, does not scale past a single process, and is meant for debugging and
 developing.
 
+`MemoryStore` records the last active time of every session and runs a
+full-table sweep on read and write, throttled to at most once per
+`store.pruneInterval` (60 seconds by default). Expired sessions are removed
+during the sweep. When `store.maxSessions` is set to a finite number
+(`Infinity` by default), expired sessions are evicted first once the ceiling
+is reached, followed by the sessions that have been inactive the longest; the
+session currently being written is never evicted.
+
 For a list of stores, see [compatible session stores](#compatible-session-stores).
 
 #### Options

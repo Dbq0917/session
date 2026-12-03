@@ -15,6 +15,7 @@
 var Cookie = require('./cookie')
 var EventEmitter = require('events').EventEmitter
 var Session = require('./session')
+var sweep = require('./sweep')
 var util = require('util')
 
 /**
@@ -38,6 +39,49 @@ function Store () {
  */
 
 util.inherits(Store, EventEmitter)
+
+/**
+ * Default interval, in milliseconds, between full-table sweeps.
+ * @public
+ */
+
+Store.prototype.pruneInterval = 60 * 1000
+
+/**
+ * Default maximum number of sessions kept by the store. A value of
+ * `Infinity` disables capacity-based eviction.
+ * @public
+ */
+
+Store.prototype.maxSessions = Infinity
+
+/**
+ * Prune expired sessions and, when more than `max` sessions remain, evict
+ * the sessions that have been inactive for the longest time.
+ *
+ * `entries` is an array of `{ id, session, lastActive }` objects. Entries
+ * matching `protectedId` are never capacity-evicted. The ids that were
+ * pruned are removed through `destroy` and also returned.
+ *
+ * @param {Array} entries
+ * @param {object} [options]
+ * @param {number} [options.max]
+ * @param {string} [options.protectedId]
+ * @param {number} [options.now]
+ * @param {function} [destroy]
+ * @return {Array}
+ * @public
+ */
+
+Store.prototype.pruneSessions = function pruneSessions(entries, options, destroy) {
+  var settings = options || {}
+
+  if (settings.max === undefined) {
+    settings.max = this.maxSessions
+  }
+
+  return sweep.pruneSessions(entries, settings, destroy)
+}
 
 /**
  * Re-generate the given requests's session.
