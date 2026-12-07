@@ -96,7 +96,9 @@ MemoryStore.prototype.destroy = function destroy(sessionId, callback) {
 }
 
 /**
- * Fetch session by the given session ID.
+ * Fetch session by the given session ID. Each call parses the retained
+ * snapshot into a brand-new object, so concurrent requests sharing one
+ * session id never hold the same mutable reference.
  *
  * @param {string} sessionId
  * @param {function} callback
@@ -117,7 +119,7 @@ MemoryStore.prototype.get = function get(sessionId, callback) {
  */
 
 MemoryStore.prototype.set = function set(sessionId, session, callback) {
-  this.sessions[sessionId] = JSON.stringify(session)
+  this.sessions[sessionId] = createEntry(session)
   callback && defer(callback)
 }
 
@@ -136,7 +138,9 @@ MemoryStore.prototype.length = function length(callback) {
 }
 
 /**
- * Touch the given session object associated with the given session ID.
+ * Touch the given session object associated with the given session ID. The
+ * retained cookie is replaced in place while the session body snapshot stays
+ * untouched, so moving the expiration never re-serializes the whole body.
  *
  * @param {string} sessionId
  * @param {object} session
@@ -145,43 +149,79 @@ MemoryStore.prototype.length = function length(callback) {
  */
 
 MemoryStore.prototype.touch = function touch(sessionId, session, callback) {
-  var currentSession = getSession.call(this, sessionId)
+  var entry = this.sessions[sessionId]
 
-  if (currentSession) {
-    // update expiration
-    currentSession.cookie = session.cookie
-    this.sessions[sessionId] = JSON.stringify(currentSession)
+  if (entry) {
+    entry.cookie = session.cookie
   }
 
   callback && defer(callback)
 }
 
 /**
- * Get session from the store.
+ * Parse the retained snapshot for a session, removing it when expired. The
+ * cookie is tracked separately so a touch does not have to rebuild the body.
  * @private
  */
 
 function getSession(sessionId) {
-  var sess = this.sessions[sessionId]
+  var entry = this.sessions[sessionId]
 
-  if (!sess) {
+  if (!entry) {
     return
   }
 
-  // parse
-  sess = JSON.parse(sess)
+  var cookie = entry.cookie
 
-  if (sess.cookie) {
-    var expires = typeof sess.cookie.expires === 'string'
-      ? new Date(sess.cookie.expires)
-      : sess.cookie.expires
+  if (cookie) {
+    if (cookie.expires) {
+      var expires = cookie.expires instanceof Date
+        ? cookie.expires
+        : new Date(cookie.expires)
 
-    // destroy expired session
-    if (expires && expires <= Date.now()) {
-      delete this.sessions[sessionId]
-      return
+      // destroy expired session
+      if (expires <= Date.now()) {
+        delete this.sessions[sessionId]
+        return
+      }
     }
   }
 
+  // fresh object on every read, giving concurrent requests independent copies
+  var sess = JSON.parse(entry.json)
+
+  if (cookie) {
+    sess.cookie = cloneCookie(cookie)
+  }
+
   return sess
+}
+
+/**
+ * Copy the tracked cookie so callers cannot mutate the retained instance.
+ * @private
+ */
+
+function cloneCookie(cookie) {
+  var copy = {}
+
+  for (var key in cookie) {
+    copy[key] = cookie[key]
+  }
+
+  return copy
+}
+
+/**
+ * Build the retained entry for a session. The serialized body is the source
+ * snapshot for isolated reads; the cookie is kept apart for O(1) touches.
+ * @private
+ */
+function createEntry(session) {
+  var json = JSON.stringify(session)
+
+  return {
+    json: json,
+    cookie: session.cookie
+  }
 }

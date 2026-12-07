@@ -223,6 +223,10 @@ function session(options) {
     var originalHash;
     var originalId;
     var savedHash;
+    // memoized state for the current request's hash decision. These live in
+    // the per-request closure, so two concurrent requests never share them.
+    var currentHashSess;
+    var currentHashValue;
     var touched = false
 
     // expose store
@@ -399,6 +403,24 @@ function session(options) {
       wrapmethods(req.session)
     }
 
+    // forget any memoized hash, e.g. when the session object is replaced
+    // (regenerate/reload). The cache is scoped to this request only.
+    function resetHashCache() {
+      currentHashSess = undefined;
+      currentHashValue = undefined;
+    }
+
+    // compute the hash of `sess` at most once per distinct session object;
+    // later checks reuse the same result instead of re-serializing the body.
+    function currentHash(sess) {
+      if (currentHashSess !== sess) {
+        currentHashSess = sess;
+        currentHashValue = hash(sess);
+      }
+
+      return currentHashValue;
+    }
+
     function rewrapmethods (sess, callback) {
       return function () {
         if (req.session !== sess) {
@@ -416,12 +438,17 @@ function session(options) {
 
       function reload(callback) {
         debug('reloading %s', this.id)
-        _reload.call(this, rewrapmethods(this, callback))
+        _reload.call(this, rewrapmethods(this, function () {
+          // the reload replaced req.session with a fresh object, so any
+          // memoized hash is stale and must be recomputed.
+          resetHashCache();
+          callback.apply(this, arguments);
+        }))
       }
 
       function save() {
         debug('saving %s', this.id);
-        savedHash = hash(this);
+        savedHash = currentHash(this);
         _save.apply(this, arguments);
       }
 
@@ -442,12 +469,12 @@ function session(options) {
 
     // check if session has been modified
     function isModified(sess) {
-      return originalId !== sess.id || originalHash !== hash(sess);
+      return originalId !== sess.id || originalHash !== currentHash(sess);
     }
 
     // check if session has been saved
     function isSaved(sess) {
-      return originalId === sess.id && savedHash === hash(sess);
+      return originalId === sess.id && savedHash === currentHash(sess);
     }
 
     // determine if session should be destroyed
