@@ -24,6 +24,7 @@ var signature = require('cookie-signature')
 var uid = require('uid-safe').sync
 
 var Cookie = require('./session/cookie')
+var createCommit = require('./session/commit')
 var MemoryStore = require('./session/memory')
 var Session = require('./session/session')
 var Store = require('./session/store')
@@ -323,17 +324,15 @@ function session(options) {
         return ret;
       }
 
-      if (shouldDestroy(req)) {
-        // destroy session
-        debug('destroying');
-        store.destroy(req.sessionID, function ondestroy(err) {
-          if (err) {
-            defer(next, err);
-          }
+      var commit = createCommit({
+        req: req,
+        store: store,
+        next: next,
+        writeend: writeend
+      });
 
-          debug('destroyed');
-          writeend();
-        });
+      if (shouldDestroy(req)) {
+        commit.destroy();
 
         return writetop();
       }
@@ -351,26 +350,11 @@ function session(options) {
       }
 
       if (shouldSave(req)) {
-        req.session.save(function onsave(err) {
-          if (err) {
-            defer(next, err);
-          }
-
-          writeend();
-        });
+        commit.save();
 
         return writetop();
       } else if (storeImplementsTouch && shouldTouch(req)) {
-        // store implements touch method
-        debug('touching');
-        store.touch(req.sessionID, req.session, function ontouch(err) {
-          if (err) {
-            defer(next, err);
-          }
-
-          debug('touched');
-          writeend();
-        });
+        commit.touch();
 
         return writetop();
       }
